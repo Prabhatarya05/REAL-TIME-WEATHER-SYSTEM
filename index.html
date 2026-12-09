@@ -735,4 +735,360 @@
     // =========================================================================
     const searchForm = document.getElementById("searchForm");
     const cityInput = document.getElementById("cityInput");
-    const refreshBtn = document.getElementB
+    const refreshBtn = document.getElementById("refreshBtn");
+
+    const alertBanner = document.getElementById("alertBanner");
+    const alertBannerMessage = document.getElementById("alertBannerMessage");
+    const alertBannerBadge = document.getElementById("alertBannerBadge");
+
+    const cityTitle = document.getElementById("cityTitle");
+    const coordsSubtitle = document.getElementById("coordsSubtitle");
+    const conditionBadge = document.getElementById("conditionBadge");
+    const tempDisplay = document.getElementById("tempDisplay");
+    const windDisplay = document.getElementById("windDisplay");
+    const humidityDisplay = document.getElementById("humidityDisplay");
+    const precipDisplay = document.getElementById("precipDisplay");
+
+    const maxTempInput = document.getElementById("maxTempInput");
+    const maxWindInput = document.getElementById("maxWindInput");
+    const simulateHeatwaveBtn = document.getElementById("simulateHeatwaveBtn");
+    const resetLiveBtn = document.getElementById("resetLiveBtn");
+    const alertLogList = document.getElementById("alertLogList");
+    const clearLogBtn = document.getElementById("clearLogBtn");
+
+    const unoApiKeyInput = document.getElementById("unoApiKeyInput");
+    const unoModelSelect = document.getElementById("unoModelSelect");
+    const generateAiBtn = document.getElementById("generateAiBtn");
+    const demoAiBtn = document.getElementById("demoAiBtn");
+    const activeModelTag = document.getElementById("activeModelTag");
+    const apiStatusTag = document.getElementById("apiStatusTag");
+    const aiOutputText = document.getElementById("aiOutputText");
+
+    // =========================================================================
+    // STEP 3: HELPER FUNCTION TO CONVERT WMO WEATHER CODES INTO LABELS
+    // =========================================================================
+    function decodeWeatherCode(code) {
+      if (code === 0) return "☀️ Clear Sky";
+      if (code === 1 || code === 2) return "⛅ Partly Cloudy";
+      if (code === 3) return "☁️ Overcast";
+      if (code === 45 || code === 48) return "🌫️ Foggy";
+      if (code >= 51 && code <= 67) return "🌧️ Rainy Weather";
+      if (code >= 71 && code <= 77) return "❄️ Snowfall";
+      if (code >= 80 && code <= 82) return "🌦️ Rain Showers";
+      if (code >= 95) return "⛈️ Thunderstorm";
+      return "🌤️ Fair Weather";
+    }
+
+    // =========================================================================
+    // STEP 4: FETCH LIVE CITY COORDINATES & WEATHER FROM OPEN-METEO API
+    // =========================================================================
+    async function fetchCityWeather(cityName) {
+      try {
+        conditionBadge.textContent = "🔍 Searching...";
+
+        // 1. Convert city name to latitude & longitude using Open-Meteo Geocoding API
+        const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityName)}&count=1&language=en&format=json`;
+        const geoResponse = await fetch(geoUrl);
+        const geoData = await geoResponse.json();
+
+        if (!geoData.results || geoData.results.length === 0) {
+          alertBanner.className = "alert-banner alert-danger";
+          alertBannerMessage.textContent = `⚠️ City "${cityName}" not found. Please try another city name.`;
+          alertBannerBadge.textContent = "Search Error";
+          return;
+        }
+
+        // Save location details
+        const location = geoData.results[0];
+        appState.city = location.name;
+        appState.country = location.country || "";
+        appState.lat = location.latitude;
+        appState.lon = location.longitude;
+        appState.isSimulated = false;
+
+        // 2. Fetch live current weather metrics
+        await refreshLiveWeather();
+      } catch (error) {
+        console.error("City lookup failed:", error);
+        alertBanner.className = "alert-banner alert-danger";
+        alertBannerMessage.textContent = "❌ Network error fetching city location.";
+      }
+    }
+
+    async function refreshLiveWeather() {
+      try {
+        const forecastUrl = `https://api.open-meteo.com/v1/forecast?latitude=${appState.lat}&longitude=${appState.lon}&current=temperature_2m,relative_humidity_2m,precipitation,weather_code,wind_speed_10m`;
+        const response = await fetch(forecastUrl);
+        const data = await response.json();
+
+        const current = data.current;
+        appState.weather = {
+          temp: Number(current.temperature_2m.toFixed(1)),
+          wind: Number(current.wind_speed_10m.toFixed(1)),
+          humidity: current.relative_humidity_2m,
+          precip: Number(current.precipitation.toFixed(1)),
+          condition: decodeWeatherCode(current.weather_code)
+        };
+
+        renderWeatherUI();
+        checkAlertThresholds();
+      } catch (error) {
+        console.error("Weather fetch failed:", error);
+        alertBanner.className = "alert-banner alert-danger";
+        alertBannerMessage.textContent = "❌ Could not fetch live weather telemetry.";
+      }
+    }
+
+    // Quick-city button helper
+    function quickSearch(cityName) {
+      cityInput.value = cityName;
+      fetchCityWeather(cityName);
+    }
+
+    // =========================================================================
+    // STEP 5: UPDATE WEATHER METRICS ON SCREEN & CHECK THRESHOLD LIMITS
+    // =========================================================================
+    function renderWeatherUI() {
+      const w = appState.weather;
+      const fullCity = appState.country ? `${appState.city}, ${appState.country}` : appState.city;
+
+      cityTitle.textContent = `📍 ${fullCity}`;
+      coordsSubtitle.textContent = `Lat: ${appState.lat.toFixed(2)}° | Lon: ${appState.lon.toFixed(2)}° • Synced at ${new Date().toLocaleTimeString()}`;
+      conditionBadge.textContent = w.condition;
+
+      tempDisplay.textContent = `${w.temp} °C`;
+      windDisplay.textContent = `${w.wind} km/h`;
+      humidityDisplay.textContent = `${w.humidity} %`;
+      precipDisplay.textContent = `${w.precip} mm`;
+    }
+
+    function checkAlertThresholds() {
+      const w = appState.weather;
+      const maxTempLimit = parseFloat(maxTempInput.value);
+      const maxWindLimit = parseFloat(maxWindInput.value);
+
+      const triggeredReasons = [];
+
+      // Check if Temperature exceeds Max Temp threshold
+      if (!isNaN(maxTempLimit) && w.temp > maxTempLimit) {
+        triggeredReasons.push(`Temperature ${w.temp}°C exceeded limit (${maxTempLimit}°C)`);
+      }
+
+      // Check if Wind Speed exceeds Max Wind threshold
+      if (!isNaN(maxWindLimit) && w.wind > maxWindLimit) {
+        triggeredReasons.push(`Wind Speed ${w.wind} km/h exceeded limit (${maxWindLimit} km/h)`);
+      }
+
+      if (triggeredReasons.length > 0) {
+        const alertText = `🚨 WEATHER ALERT in ${appState.city}: ${triggeredReasons.join(" & ")}!`;
+        alertBanner.className = "alert-banner alert-danger";
+        alertBannerMessage.textContent = alertText;
+        alertBannerBadge.textContent = "THRESHOLD EXCEEDED";
+        addAlertLogEntry(alertText);
+      } else {
+        alertBanner.className = "alert-banner alert-safe";
+        alertBannerMessage.textContent = `✅ Normal Conditions: Weather in ${appState.city} is within safe limits.`;
+        alertBannerBadge.textContent = appState.isSimulated ? "Demo Mode" : "Live Safe";
+      }
+    }
+
+    function addAlertLogEntry(message) {
+      // Remove the empty placeholder if present
+      const emptyPlaceholder = alertLogList.querySelector(".empty-log");
+      if (emptyPlaceholder) emptyPlaceholder.remove();
+
+      const timeStr = new Date().toLocaleTimeString();
+      const li = document.createElement("li");
+      li.innerHTML = `<strong>[${timeStr}]</strong> ${message}`;
+      alertLogList.prepend(li);
+    }
+
+    // =========================================================================
+    // STEP 6: UNOROUTER API INTEGRATION (POST /v1/chat/completions)
+    // =========================================================================
+    async function generateLiveUnoRouterAdvisory() {
+      const apiKey = unoApiKeyInput.value.trim();
+      const selectedModel = unoModelSelect.value;
+      const w = appState.weather;
+      const locationLabel = appState.country ? `${appState.city}, ${appState.country}` : appState.city;
+
+      activeModelTag.textContent = `Model: ${selectedModel}`;
+
+      if (!apiKey) {
+        apiStatusTag.textContent = "Status: Missing API Key";
+        apiStatusTag.style.backgroundColor = "#fef3c7";
+        apiStatusTag.style.color = "#92400e";
+        aiOutputText.innerHTML = `⚠️ Please enter your <strong>UnoRouter API key</strong> above, or click <strong>"Demo AI Advisory (No Key)"</strong> to preview an instant generated advisory.`;
+        return;
+      }
+
+      // Persist API key in localStorage as requested
+      localStorage.setItem("skypulse_unorouter_key", apiKey);
+
+      generateAiBtn.disabled = true;
+      generateAiBtn.textContent = "⏳ Calling UnoRouter API...";
+      apiStatusTag.textContent = "Status: Requesting...";
+      apiStatusTag.style.backgroundColor = "#e0f2fe";
+      apiStatusTag.style.color = "#0369a1";
+
+      const endpoint = "https://api.unorouter.ai/v1/chat/completions";
+      const userPrompt = `You are an AI Weather Safety & Action Advisor. Based on these live weather readings for ${locationLabel}:
+- Condition: ${w.condition}
+- Temperature: ${w.temp}°C (Alert Threshold: ${maxTempInput.value}°C)
+- Wind Speed: ${w.wind} km/h (Alert Threshold: ${maxWindInput.value} km/h)
+- Humidity: ${w.humidity}%
+- Precipitation: ${w.precip} mm
+
+Provide a concise, practical advisory with 3 bullet points:
+1. Risk Level (Low / Moderate / High)
+2. Health & Outdoor Safety Action
+3. Commute & Travel Advice`;
+
+      try {
+        const response = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${apiKey}`
+          },
+          body: JSON.stringify({
+            model: selectedModel,
+            messages: [
+              {
+                role: "system",
+                content: "You are SkyPulse AI, a helpful weather safety and emergency preparedness assistant."
+              },
+              {
+                role: "user",
+                content: userPrompt
+              }
+            ],
+            temperature: 0.4,
+            max_tokens: 240
+          })
+        });
+
+        if (!response.ok) {
+          const errorDetails = await response.text();
+          throw new Error(`HTTP ${response.status}: ${errorDetails || response.statusText}`);
+        }
+
+        const data = await response.json();
+        const advisoryText = data.choices?.[0]?.message?.content?.trim() || "No advisory text returned by model.";
+
+        apiStatusTag.textContent = `Status: HTTP ${response.status} OK`;
+        apiStatusTag.style.backgroundColor = "#dcfce7";
+        apiStatusTag.style.color = "#166534";
+        aiOutputText.textContent = advisoryText;
+      } catch (error) {
+        console.error("UnoRouter API call failed:", error);
+        apiStatusTag.textContent = "Status: API Error";
+        apiStatusTag.style.backgroundColor = "#fee2e2";
+        apiStatusTag.style.color = "#991b1b";
+        aiOutputText.textContent = `❌ UnoRouter API Error: ${error.message}\n\nTip: Check your API key or click "Demo AI Advisory (No Key)" for an offline demo.`;
+      } finally {
+        generateAiBtn.disabled = false;
+        generateAiBtn.textContent = "✨ Generate Live UnoRouter AI Advisory";
+      }
+    }
+
+    // Built-in Demo AI Advisory (Works without an API key for instant judge demos)
+    function generateDemoAdvisoryNoKey() {
+      const w = appState.weather;
+      const locationLabel = appState.country ? `${appState.city}, ${appState.country}` : appState.city;
+      const maxTemp = parseFloat(maxTempInput.value) || 35;
+      const maxWind = parseFloat(maxWindInput.value) || 30;
+
+      const isHighRisk = w.temp > maxTemp || w.wind > maxWind || w.precip > 15;
+      const riskLabel = isHighRisk ? "HIGH RISK 🔴" : (w.temp > 30 || w.wind > 20 ? "MODERATE RISK 🟡" : "LOW RISK 🟢");
+
+      activeModelTag.textContent = `Model: ${unoModelSelect.value} (Demo)`;
+      apiStatusTag.textContent = "Status: Demo Preview Mode";
+      apiStatusTag.style.backgroundColor = "#fef3c7";
+      apiStatusTag.style.color = "#92400e";
+
+      aiOutputText.innerHTML =
+        `<strong>[Demo AI Weather Safety &amp; Action Advisory — ${locationLabel}]</strong>\n\n` +
+        `• <strong>Risk Level:</strong> ${riskLabel} — Current readings show ${w.temp}°C, ${w.wind} km/h wind, and ${w.humidity}% humidity (${w.condition}).\n` +
+        `• <strong>Health &amp; Outdoor Safety Action:</strong> ${w.temp > maxTemp ? "Extreme heat detected! Stay indoors during peak afternoon hours, drink water every 30 minutes, and wear light cotton clothing." : "Conditions are comfortable for outdoor activity. Keep regular hydration and sun protection handy."}\n` +
+        `• <strong>Commute &amp; Travel Advice:</strong> ${w.wind > maxWind || w.precip > 5 ? "Expect strong crosswinds or wet roads. Avoid two-wheelers if possible and allow extra travel time." : "Clear visibility and safe road conditions across major routes."}`;
+    }
+
+    // =========================================================================
+    // STEP 7: BUTTON & INPUT EVENT LISTENERS
+    // =========================================================================
+
+    // Search form submit
+    searchForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const city = cityInput.value.trim();
+      if (city) fetchCityWeather(city);
+    });
+
+    // Manual refresh button
+    refreshBtn.addEventListener("click", () => {
+      appState.isSimulated = false;
+      refreshLiveWeather();
+    });
+
+    // Re-evaluate thresholds live whenever user edits Max Temp or Max Wind
+    maxTempInput.addEventListener("input", checkAlertThresholds);
+    maxWindInput.addEventListener("input", checkAlertThresholds);
+
+    // Hackathon Demo Button: Simulate a Heatwave Alert
+    simulateHeatwaveBtn.addEventListener("click", () => {
+      appState.isSimulated = true;
+      const limit = parseFloat(maxTempInput.value) || 35;
+      appState.weather.temp = Number((limit + 8.5).toFixed(1));
+      appState.weather.condition = "🔥 Simulated Severe Heatwave";
+
+      renderWeatherUI();
+      checkAlertThresholds();
+    });
+
+    // Reset back to real live Open-Meteo data
+    resetLiveBtn.addEventListener("click", () => {
+      appState.isSimulated = false;
+      refreshLiveWeather();
+    });
+
+    // Clear Alert Log
+    clearLogBtn.addEventListener("click", () => {
+      alertLogList.innerHTML = `<li class="empty-log">No threshold breaches logged yet.</li>`;
+    });
+
+    // Save UnoRouter API key to localStorage as user types
+    unoApiKeyInput.addEventListener("input", () => {
+      const val = unoApiKeyInput.value.trim();
+      if (val) {
+        localStorage.setItem("skypulse_unorouter_key", val);
+      } else {
+        localStorage.removeItem("skypulse_unorouter_key");
+      }
+    });
+
+    // Update model badge when dropdown changes
+    unoModelSelect.addEventListener("change", () => {
+      activeModelTag.textContent = `Model: ${unoModelSelect.value}`;
+    });
+
+    // UnoRouter AI Advisory buttons
+    generateAiBtn.addEventListener("click", generateLiveUnoRouterAdvisory);
+    demoAiBtn.addEventListener("click", generateDemoAdvisoryNoKey);
+
+    // =========================================================================
+    // STEP 8: INITIALIZE APPLICATION ON PAGE LOAD
+    // =========================================================================
+    window.addEventListener("DOMContentLoaded", () => {
+      // Load saved UnoRouter API key from localStorage if available
+      const savedApiKey = localStorage.getItem("skypulse_unorouter_key");
+      if (savedApiKey) {
+        unoApiKeyInput.value = savedApiKey;
+      }
+
+      // Fetch initial live weather for Delhi
+      fetchCityWeather("Delhi");
+    });
+  </script>
+</body>
+</html>
